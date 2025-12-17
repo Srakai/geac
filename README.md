@@ -7,9 +7,7 @@ Permissions are embedded in models, not external policies.
 
 ```bash
 uv pip install geac                    # core only
-uv pip install geac[sqlalchemy]        # with SQLAlchemy adapter
-uv pip install geac[pydantic,sqlmodel] # multiple adapters
-uv pip install geac[all]               # everything
+uv pip install geac[sqlmodel,pydantic,sqlalchemy,pynamodb] # multiple adapters
 ```
 
 ## Usage
