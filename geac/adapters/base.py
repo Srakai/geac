@@ -129,15 +129,28 @@ class SchemaBuilder:
             )
         return self
 
-    def public(self) -> "SchemaBuilder":
-        """Make current field public (no access control)."""
+    def deletable_by(self, *principals: str) -> "SchemaBuilder":
+        """Allow delete access for specified principals."""
         if self._current_field:
-            self._current_rules[AccessAction.READ] = PermissionRule(
-                AccessAction.READ, allow_principals=None
+            self._current_rules[AccessAction.DELETE] = PermissionRule(
+                AccessAction.DELETE, allow_principals=list(principals)
             )
-            self._current_rules[AccessAction.WRITE] = PermissionRule(
-                AccessAction.WRITE, allow_principals=None
-            )
+        return self
+
+    def public(self, action: Optional[AccessAction] = None) -> "SchemaBuilder":
+        """
+        Make current field public (no access control).
+        If action is specified, only that action is made public.
+        """
+        if self._current_field:
+            if action is None or action == AccessAction.READ:
+                self._current_rules[AccessAction.READ] = PermissionRule(
+                    AccessAction.READ, allow_principals=None
+                )
+            if action is None or action == AccessAction.WRITE:
+                self._current_rules[AccessAction.WRITE] = PermissionRule(
+                    AccessAction.WRITE, allow_principals=None
+                )
         return self
 
     def _save_current_field(self) -> None:

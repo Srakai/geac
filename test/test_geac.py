@@ -2,7 +2,7 @@
 GEAC: Tests
 """
 
-import pytest
+import unittest
 from dataclasses import dataclass
 from typing import List
 
@@ -66,30 +66,30 @@ def create_test_schema() -> ModelSchema:
 # ============================================================================
 
 
-class TestPermissionRule:
+class TestPermissionRule(unittest.TestCase):
     """Test permission evaluation."""
 
     def test_public_permission(self):
         """Public rules allow everyone."""
         rule = PermissionRule(AccessAction.READ, allow_principals=None)
         context = AccessContext(principal="anyone")
-        assert rule.check(context) is True
+        self.assertTrue(rule.check(context))
 
     def test_explicit_deny(self):
         """Empty principal list denies everyone."""
         rule = PermissionRule(AccessAction.READ, allow_principals=[])
         context = AccessContext(principal="anyone")
-        assert rule.check(context) is False
+        self.assertFalse(rule.check(context))
 
     def test_whitelist(self):
         """Whitelist allows only specified principals."""
         rule = PermissionRule(AccessAction.READ, allow_principals=["alice", "bob"])
-        assert rule.check(AccessContext(principal="alice")) is True
-        assert rule.check(AccessContext(principal="bob")) is True
-        assert rule.check(AccessContext(principal="charlie")) is False
+        self.assertTrue(rule.check(AccessContext(principal="alice")))
+        self.assertTrue(rule.check(AccessContext(principal="bob")))
+        self.assertFalse(rule.check(AccessContext(principal="charlie")))
 
 
-class TestFieldPolicy:
+class TestFieldPolicy(unittest.TestCase):
     """Test field-level policies."""
 
     def test_policy_creation(self):
@@ -98,14 +98,14 @@ class TestFieldPolicy:
         rule = PermissionRule(AccessAction.READ, allow_principals=["alice"])
         policy.add_rule(rule)
 
-        assert policy.field_name == "email"
-        assert AccessAction.READ in policy.rules
+        self.assertEqual(policy.field_name, "email")
+        self.assertIn(AccessAction.READ, policy.rules)
 
     def test_no_rule_defaults_to_allow(self):
         """Missing rule defaults to allow."""
         policy = FieldPolicy("name")
         context = AccessContext(principal="anyone")
-        assert policy.check(context) is True
+        self.assertTrue(policy.check(context))
 
     def test_dynamic_resolution(self):
         """Resolve dynamic @ref principals."""
@@ -122,13 +122,13 @@ class TestFieldPolicy:
         )
 
         context = AccessContext(principal="alice")
-        assert policy.check(context, resolver) is True
+        self.assertTrue(policy.check(context, resolver))
 
         context = AccessContext(principal="bob")
-        assert policy.check(context, resolver) is False
+        self.assertFalse(policy.check(context, resolver))
 
 
-class TestModelSchema:
+class TestModelSchema(unittest.TestCase):
     """Test schema organization."""
 
     def test_add_and_retrieve_policies(self):
@@ -138,16 +138,16 @@ class TestModelSchema:
         policy.add_rule(PermissionRule(AccessAction.READ, allow_principals=["alice"]))
         schema.add_policy(policy)
 
-        assert schema.get_policy("email") is not None
-        assert schema.get_policy("nonexistent") is None
+        self.assertIsNotNone(schema.get_policy("email"))
+        self.assertIsNone(schema.get_policy("nonexistent"))
 
     def test_field_access_check(self):
         """Check field access through schema."""
         schema = create_test_schema()
 
         # Public field
-        assert (
-            schema.check_field_access("name", AccessContext(principal="anyone")) is True
+        self.assertTrue(
+            schema.check_field_access("name", AccessContext(principal="anyone"))
         )
 
         # Protected field
@@ -161,10 +161,10 @@ class TestModelSchema:
         resolver = DirectPermissionResolver(lambda ref: getattr(user, ref))
 
         context_owner = AccessContext(principal="u1")
-        assert schema.check_field_access("email", context_owner, resolver) is True
+        self.assertTrue(schema.check_field_access("email", context_owner, resolver))
 
         context_other = AccessContext(principal="bob")
-        assert schema.check_field_access("email", context_other, resolver) is False
+        self.assertFalse(schema.check_field_access("email", context_other, resolver))
 
 
 # ============================================================================
@@ -172,7 +172,7 @@ class TestModelSchema:
 # ============================================================================
 
 
-class TestSerializer:
+class TestSerializer(unittest.TestCase):
     """Test recursive serialization with access control."""
 
     def test_simple_serialization(self):
@@ -191,10 +191,10 @@ class TestSerializer:
         context = AccessContext(principal="u1")
         result = serializer.dump(node, context)
 
-        assert result["id"] == "u1"
-        assert result["name"] == "Alice"
-        assert "email" in result  # Owner can read
-        assert "ssn" in result  # Owner can read
+        self.assertEqual(result["id"], "u1")
+        self.assertEqual(result["name"], "Alice")
+        self.assertIn("email", result)  # Owner can read
+        self.assertIn("ssn", result)  # Owner can read
 
     def test_access_denied(self):
         """Deny access to protected fields."""
@@ -212,10 +212,10 @@ class TestSerializer:
         context = AccessContext(principal="bob")  # Different principal
         result = serializer.dump(node, context)
 
-        assert result["id"] == "u1"
-        assert result["name"] == "Alice"
-        assert "email" not in result  # Not owner
-        assert "ssn" not in result  # Not owner
+        self.assertEqual(result["id"], "u1")
+        self.assertEqual(result["name"], "Alice")
+        self.assertNotIn("email", result)  # Not owner
+        self.assertNotIn("ssn", result)  # Not owner
 
     def test_bypass_access_control(self):
         """Bypass all access checks."""
@@ -234,8 +234,8 @@ class TestSerializer:
         result = serializer.dump(node, context, bypass_access=True)
 
         # All fields should be present
-        assert result["ssn"] == "123-45-6789"
-        assert result["email"] == "alice@example.com"
+        self.assertEqual(result["ssn"], "123-45-6789")
+        self.assertEqual(result["email"], "alice@example.com")
 
     def test_field_filter(self):
         """Filter fields during serialization."""
@@ -255,13 +255,13 @@ class TestSerializer:
             node, context, field_filter=lambda f: f in ["id", "name"]
         )
 
-        assert "id" in result
-        assert "name" in result
-        assert "email" not in result
-        assert "ssn" not in result
+        self.assertIn("id", result)
+        self.assertIn("name", result)
+        self.assertNotIn("email", result)
+        self.assertNotIn("ssn", result)
 
 
-class TestDumpQuery:
+class TestDumpQuery(unittest.TestCase):
     """Test fluent query builder."""
 
     def test_fluent_builder(self):
@@ -283,10 +283,10 @@ class TestDumpQuery:
             .execute()
         )
 
-        assert "id" in result
-        assert "name" in result
-        assert "email" in result
-        assert "ssn" not in result
+        self.assertIn("id", result)
+        self.assertIn("name", result)
+        self.assertIn("email", result)
+        self.assertNotIn("ssn", result)
 
     def test_exclude_fields(self):
         """Exclude specific fields."""
@@ -302,8 +302,8 @@ class TestDumpQuery:
 
         result = DumpQuery(node).with_principal("u1").exclude_fields("ssn").execute()
 
-        assert "ssn" not in result
-        assert "email" in result
+        self.assertNotIn("ssn", result)
+        self.assertIn("email", result)
 
 
 # ============================================================================
@@ -311,7 +311,7 @@ class TestDumpQuery:
 # ============================================================================
 
 
-class TestMutator:
+class TestMutator(unittest.TestCase):
     """Test field mutation with access control."""
 
     def test_write_allowed(self):
@@ -330,7 +330,7 @@ class TestMutator:
         context = AccessContext(principal="u1", action=AccessAction.WRITE)
         mutator.update(node, {"ssn": "999-88-7777"}, context)
 
-        assert user.ssn == "999-88-7777"
+        self.assertEqual(user.ssn, "999-88-7777")
 
     def test_write_denied(self):
         """Deny write to read-only fields."""
@@ -349,7 +349,7 @@ class TestMutator:
         mutator.update(node, {"ssn": "HACKED"}, context)
 
         # Should not change
-        assert user.ssn == "123-45-6789"
+        self.assertEqual(user.ssn, "123-45-6789")
 
     def test_public_field_write(self):
         """Public fields are writable by anyone."""
@@ -368,7 +368,7 @@ class TestMutator:
         mutator.update(node, {"name": "Bob"}, context)
 
         # Should change because field is public
-        assert user.name == "Bob"
+        self.assertEqual(user.name, "Bob")
 
 
 # ============================================================================
@@ -376,7 +376,7 @@ class TestMutator:
 # ============================================================================
 
 
-class TestEndToEnd:
+class TestEndToEnd(unittest.TestCase):
     """End-to-end integration tests."""
 
     def test_serialize_and_mutate(self):
@@ -393,7 +393,7 @@ class TestEndToEnd:
 
         # Owner reads full record
         owner_view = DumpQuery(node).with_principal("u1").execute()
-        assert owner_view["ssn"] == "123-45-6789"
+        self.assertEqual(owner_view["ssn"], "123-45-6789")
 
         # Owner updates SSN
         mutator = Mutator()
@@ -402,13 +402,13 @@ class TestEndToEnd:
             {"ssn": "000-11-2222"},
             AccessContext(principal="u1", action=AccessAction.WRITE),
         )
-        assert user.ssn == "000-11-2222"
+        self.assertEqual(user.ssn, "000-11-2222")
 
         # Stranger reads partial record
         stranger_view = DumpQuery(node).with_principal("stranger").execute()
-        assert "ssn" not in stranger_view
-        assert "name" in stranger_view
+        self.assertNotIn("ssn", stranger_view)
+        self.assertIn("name", stranger_view)
 
 
 if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+    unittest.main()
