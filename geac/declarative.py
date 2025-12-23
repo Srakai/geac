@@ -28,6 +28,24 @@ class GeacProtectedMixin:
         super().__init__(*args, **kwargs)
 
 
+def create_protected_class(
+    base_cls: Type, mixin: Type = GeacProtectedMixin, name_prefix: str = "Protected"
+) -> Type:
+    """
+    Dynamically create a protected subclass of a base class.
+
+    Args:
+        base_cls: The class to extend (e.g. UnicodeAttribute, Column).
+        mixin: The mixin class containing GEAC logic.
+        name_prefix: Prefix for the new class name.
+
+    Returns:
+        A new class that inherits from mixin and base_cls.
+    """
+    name = f"{name_prefix}{base_cls.__name__}"
+    return type(name, (mixin, base_cls), {})
+
+
 def process_permission_dict(
     builder: SchemaBuilder,
     permissions: Dict[str, Any],

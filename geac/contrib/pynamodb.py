@@ -7,7 +7,11 @@ Allows defining permissions inline with PynamoDB attributes.
 from typing import Any, Dict, List, Optional, Union, Type
 from geac import ModelSchema
 from geac.adapters.pynamodb import PynamoDBGraphNode
-from geac.declarative import GeacProtectedMixin, build_schema_from_declarative_model
+from geac.declarative import (
+    GeacProtectedMixin,
+    build_schema_from_declarative_model,
+    create_protected_class,
+)
 
 try:
     from pynamodb.attributes import (
@@ -56,33 +60,20 @@ except ImportError:
 # Re-export mixin for clarity if needed, but we use it to compose classes below
 ProtectedAttributeMixin = GeacProtectedMixin
 
+# Dynamically generate protected attribute classes
+_attribute_classes = [
+    UnicodeAttribute,
+    NumberAttribute,
+    BooleanAttribute,
+    UTCDateTimeAttribute,
+    MapAttribute,
+    ListAttribute,
+    JSONAttribute,
+]
 
-class ProtectedUnicodeAttribute(GeacProtectedMixin, UnicodeAttribute):
-    pass
-
-
-class ProtectedNumberAttribute(GeacProtectedMixin, NumberAttribute):
-    pass
-
-
-class ProtectedBooleanAttribute(GeacProtectedMixin, BooleanAttribute):
-    pass
-
-
-class ProtectedUTCDateTimeAttribute(GeacProtectedMixin, UTCDateTimeAttribute):
-    pass
-
-
-class ProtectedMapAttribute(GeacProtectedMixin, MapAttribute):
-    pass
-
-
-class ProtectedListAttribute(GeacProtectedMixin, ListAttribute):
-    pass
-
-
-class ProtectedJSONAttribute(GeacProtectedMixin, JSONAttribute):
-    pass
+for attr_cls in _attribute_classes:
+    protected_cls = create_protected_class(attr_cls)
+    globals()[protected_cls.__name__] = protected_cls
 
 
 class ProtectedReferenceAttribute(ProtectedUnicodeAttribute):
