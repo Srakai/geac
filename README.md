@@ -3,6 +3,8 @@
 ~~Production-grade~~, field-level access control for recursive object graphs.
 Permissions are embedded in models, not external policies.
 
+Supports attribute based access control (ABAC) via path-dependent permissions for multiple backends: SQLModel, Pydantic, SQLAlchemy, PynamoDB.
+
 ## Install
 
 ```bash
