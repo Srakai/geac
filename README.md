@@ -24,5 +24,40 @@ data = DumpQuery(user_node).with_principal("alice").execute()
 
 ## Testing
 
-Run the test suite:
-`python3 -m pytest test/test_geac.py`
+Run the comprehensive test suite:
+
+```bash
+# Install test dependencies
+uv pip install -e ".[test]"
+
+# Run all tests
+pytest test/
+
+# Run with coverage
+pytest test/ --cov=geac --cov-report=term-missing
+```
+
+The test suite includes:
+- **72 tests** with **64% code coverage**
+- Complete adapter integration tests (SQLAlchemy, SQLModel, Pydantic, PynamoDB)
+- Real-world scenario tests (medical records, collaborative documents, hierarchical access)
+- Edge case and security validation
+- Introspection and validation tools
+
+See [test/README.md](test/README.md) for detailed testing documentation.
+
+## Development
+
+```bash
+# Setup development environment with uv
+pip install uv
+uv venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+uv pip install -e ".[test]"
+
+# Run tests
+pytest test/
+
+# Run tests with coverage
+pytest test/ --cov=geac --cov-report=html
+```
