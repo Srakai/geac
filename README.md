@@ -16,6 +16,9 @@ See [examples/geac_agent_path_dependent_demo.py](examples/geac_agent_path_depend
 
 ```python
 from geac.contrib.sqlmodel import DeclarativeGeacModel, ProtectedField
+from geac.serialize import Serializer
+from geac.core import AccessContext, AccessAction
+from typing import List, Optional
 
 class Incident(DeclarativeGeacModel):
     id: str = ProtectedField(default=..., permissions={"read": "*"})
@@ -47,10 +50,7 @@ event = Event(
     ),
 )
 # Simulate an agent trying to read the event
-agent = {"id": "user3"}
-# Serialize the event for the agent, enforcing access control
-serialized_event = event.serialize(agent=agent)
+context = AccessContext(principal="user3", action=AccessAction.READ)
+serialized_event = Serializer().dump(event.to_graph_node(), context)
 print(serialized_event)
-
-
 ```
