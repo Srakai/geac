@@ -20,21 +20,27 @@ Each system has its own auth domain. Federation enables cross-system traversal
 with field-level access control at every boundary.
 
 Run: python examples/agent_graph_traversal.py
+
+Note: Pylance may show errors for ProtectedField-defined attributes because it
+cannot statically analyze the dynamic field creation. The code runs correctly.
 """
 
-from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional, Set
+from typing import List, Dict, Any, Optional, Set, Annotated
 from enum import Enum
+from pydantic import BaseModel
 
 from geac import (
     AccessContext,
     AccessAction,
-    DataclassModel,
     DumpQuery,
-    Mutator,
-    build_schema,
     ModelSchema,
 )
+
+from geac.contrib.sqlmodel import (
+    DeclarativeGeacModel,
+    ProtectedField,
+)
+from sqlmodel import Field
 
 
 # =============================================================================
@@ -51,30 +57,27 @@ class TrustLevel(str, Enum):
     FULL = "full"  # Complete access (rare)
 
 
-@dataclass
-class FederationAgreement:
+class FederationAgreement(BaseModel):
     """Defines trust between two systems."""
 
     source_system: str
     target_system: str
     trust_level: TrustLevel
     allowed_agent_patterns: List[str]  # e.g., ["agent-*-v3", "agent-enterprise-*"]
-    field_restrictions: Dict[str, List[str]]  # model -> blocked fields
+    field_restrictions: Dict[str, List[str]] = {}  # model -> blocked fields
     expires_at: Optional[str] = None
 
 
-@dataclass
-class SystemIdentity:
+class SystemIdentity(BaseModel):
     """Identity within a specific system's auth domain."""
 
     system_id: str
     principal_id: str
-    roles: List[str] = field(default_factory=list)
+    roles: List[str] = []
     delegated_by: Optional[str] = None  # For agent delegation chains
 
 
-@dataclass
-class FederatedPrincipal:
+class FederatedPrincipal(BaseModel):
     """
     Agent identity that spans multiple systems.
     Maps a single agent to identities in each federated system.
@@ -82,8 +85,8 @@ class FederatedPrincipal:
 
     agent_id: str
     home_system: str
-    system_identities: Dict[str, SystemIdentity] = field(default_factory=dict)
-    active_agreements: List[FederationAgreement] = field(default_factory=list)
+    system_identities: Dict[str, SystemIdentity] = {}
+    active_agreements: List[FederationAgreement] = []
 
     def get_identity_for_system(self, system_id: str) -> Optional[SystemIdentity]:
         return self.system_identities.get(system_id)
@@ -100,87 +103,67 @@ class FederatedPrincipal:
 # =============================================================================
 
 
-@dataclass
-class Employee(DataclassModel):
+class Employee(DeclarativeGeacModel):
     """Employee in HR system - source of truth for identity."""
 
-    id: str
-    system_id: str  # "hr-system"
-    name: str
-    email: str
-    department_id: str
-    title: str
-    salary: float
-    ssn: str
-    manager_id: Optional[str] = None
-    external_crm_contact_id: Optional[str] = None  # Cross-system reference
-    authorized_agents: List[str] = field(default_factory=list)
+    class Config:
+        table = False
 
-    @classmethod
-    def get_schema(cls) -> ModelSchema:
-        return (
-            build_schema("Employee")
-            .field("id")
-            .public()
-            .field("system_id")
-            .public()
-            .field("name")
-            .readable_by("@id", "@manager_id", "@authorized_agents")
-            .field("email")
-            .readable_by("@id", "@manager_id", "@authorized_agents")
-            .field("department_id")
-            .readable_by("@id", "@manager_id", "@authorized_agents")
-            .field("title")
-            .readable_by("@id", "@manager_id", "@authorized_agents")
-            .field("salary")
-            .readable_by("@id", "@manager_id")  # NO agent access
-            .field("ssn")
-            .readable_by("@id")  # Only self
-            .field("manager_id")
-            .readable_by("@id", "@manager_id", "@authorized_agents")
-            .field("external_crm_contact_id")
-            .readable_by("@id", "@manager_id", "@authorized_agents")
-            .field("authorized_agents")
-            .readable_by("@id", "@manager_id")
-            .build()
-        )
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    system_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    name: str = ProtectedField(
+        default=..., permissions={"read": ["@id", "@manager_id", "@authorized_agents"]}
+    )
+    email: str = ProtectedField(
+        default=..., permissions={"read": ["@id", "@manager_id", "@authorized_agents"]}
+    )
+    department_id: str = ProtectedField(
+        default=..., permissions={"read": ["@id", "@manager_id", "@authorized_agents"]}
+    )
+    title: str = ProtectedField(
+        default=..., permissions={"read": ["@id", "@manager_id", "@authorized_agents"]}
+    )
+    salary: float = ProtectedField(
+        default=..., permissions={"read": ["@id", "@manager_id"]}
+    )  # NO agent access
+    ssn: str = ProtectedField(default=..., permissions={"read": ["@id"]})  # Only self
+    manager_id: Optional[str] = ProtectedField(
+        default=None, permissions={"read": ["@id", "@manager_id", "@authorized_agents"]}
+    )
+    external_crm_contact_id: Optional[str] = ProtectedField(
+        default=None, permissions={"read": ["@id", "@manager_id", "@authorized_agents"]}
+    )
+    authorized_agents: List[str] = ProtectedField(
+        default=[], permissions={"read": ["@id", "@manager_id"]}
+    )
 
 
-@dataclass
-class HRDepartment(DataclassModel):
+class HRDepartment(DeclarativeGeacModel):
     """Department in HR system."""
 
-    id: str
-    system_id: str
-    name: str
-    head_id: str
-    budget: float
-    cost_center: str
-    employee_ids: List[str] = field(default_factory=list)
-    authorized_agents: List[str] = field(default_factory=list)
+    class Config:
+        table = False
 
-    @classmethod
-    def get_schema(cls) -> ModelSchema:
-        return (
-            build_schema("HRDepartment")
-            .field("id")
-            .public()
-            .field("system_id")
-            .public()
-            .field("name")
-            .readable_by("@head_id", "@employee_ids", "@authorized_agents")
-            .field("head_id")
-            .readable_by("@head_id", "@employee_ids", "@authorized_agents")
-            .field("budget")
-            .readable_by("@head_id")  # Financial - no agents
-            .field("cost_center")
-            .readable_by("@head_id")
-            .field("employee_ids")
-            .readable_by("@head_id", "@authorized_agents")
-            .field("authorized_agents")
-            .readable_by("@head_id")
-            .build()
-        )
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    system_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    name: str = ProtectedField(
+        default=...,
+        permissions={"read": ["@head_id", "@employee_ids", "@authorized_agents"]},
+    )
+    head_id: str = ProtectedField(
+        default=...,
+        permissions={"read": ["@head_id", "@employee_ids", "@authorized_agents"]},
+    )
+    budget: float = ProtectedField(
+        default=..., permissions={"read": ["@head_id"]}
+    )  # Financial - no agents
+    cost_center: str = ProtectedField(default=..., permissions={"read": ["@head_id"]})
+    employee_ids: List[str] = ProtectedField(
+        default=[], permissions={"read": ["@head_id", "@authorized_agents"]}
+    )
+    authorized_agents: List[str] = ProtectedField(
+        default=[], permissions={"read": ["@head_id"]}
+    )
 
 
 # =============================================================================
@@ -188,96 +171,78 @@ class HRDepartment(DataclassModel):
 # =============================================================================
 
 
-@dataclass
-class Contact(DataclassModel):
+class Contact(DeclarativeGeacModel):
     """Contact in CRM system - may link to HR Employee or external Partner User."""
 
-    id: str
-    system_id: str  # "crm-system"
-    name: str
-    email: str
-    phone: str
-    company: str
-    source: str  # "inbound", "outbound", "partner_referral"
-    lead_score: float
-    owner_id: str  # Employee who owns this contact
-    hr_employee_ref: Optional[str] = None  # Cross-system ref to HR
-    partner_user_ref: Optional[str] = None  # Cross-system ref to Partner
-    authorized_agents: List[str] = field(default_factory=list)
+    class Config:
+        table = False
 
-    @classmethod
-    def get_schema(cls) -> ModelSchema:
-        return (
-            build_schema("Contact")
-            .field("id")
-            .public()
-            .field("system_id")
-            .public()
-            .field("name")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("email")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("phone")
-            .readable_by("@owner_id")  # PII - no agents
-            .field("company")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("source")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("lead_score")
-            .readable_by("@owner_id")  # Proprietary metric
-            .field("owner_id")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("hr_employee_ref")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("partner_user_ref")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("authorized_agents")
-            .readable_by("@owner_id")
-            .build()
-        )
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    system_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    name: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    email: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    phone: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id"]}
+    )  # PII - no agents
+    company: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    source: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    lead_score: float = ProtectedField(
+        default=..., permissions={"read": ["@owner_id"]}
+    )  # Proprietary metric
+    owner_id: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    hr_employee_ref: Optional[str] = ProtectedField(
+        default=None, permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    partner_user_ref: Optional[str] = ProtectedField(
+        default=None, permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    authorized_agents: List[str] = ProtectedField(
+        default=[], permissions={"read": ["@owner_id"]}
+    )
 
 
-@dataclass
-class Deal(DataclassModel):
+class Deal(DeclarativeGeacModel):
     """Sales deal in CRM system."""
 
-    id: str
-    system_id: str
-    name: str
-    value: float
-    stage: str
-    contact_id: str
-    owner_id: str
-    close_date: str
-    partner_shipment_ref: Optional[str] = None  # Cross-system ref to Partner
-    authorized_agents: List[str] = field(default_factory=list)
+    class Config:
+        table = False
 
-    @classmethod
-    def get_schema(cls) -> ModelSchema:
-        return (
-            build_schema("Deal")
-            .field("id")
-            .public()
-            .field("system_id")
-            .public()
-            .field("name")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("value")
-            .readable_by("@owner_id")  # Financial - no agents
-            .field("stage")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("contact_id")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("owner_id")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("close_date")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("partner_shipment_ref")
-            .readable_by("@owner_id", "@authorized_agents")
-            .field("authorized_agents")
-            .readable_by("@owner_id")
-            .build()
-        )
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    system_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    name: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    value: float = ProtectedField(
+        default=..., permissions={"read": ["@owner_id"]}
+    )  # Financial - no agents
+    stage: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    contact_id: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    owner_id: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    close_date: str = ProtectedField(
+        default=..., permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    partner_shipment_ref: Optional[str] = ProtectedField(
+        default=None, permissions={"read": ["@owner_id", "@authorized_agents"]}
+    )
+    authorized_agents: List[str] = ProtectedField(
+        default=[], permissions={"read": ["@owner_id"]}
+    )
 
 
 # =============================================================================
@@ -285,124 +250,97 @@ class Deal(DataclassModel):
 # =============================================================================
 
 
-@dataclass
-class PartnerUser(DataclassModel):
+class PartnerUser(DeclarativeGeacModel):
     """User in external partner system."""
 
-    id: str
-    system_id: str  # "partner-xyz"
-    name: str
-    email: str
-    company_id: str
-    role: str
-    internal_notes: str  # Partner's internal data
-    crm_contact_ref: Optional[str] = None  # Cross-system ref to our CRM
-    federated_agent_access: List[str] = field(default_factory=list)
+    class Config:
+        table = False
 
-    @classmethod
-    def get_schema(cls) -> ModelSchema:
-        return (
-            build_schema("PartnerUser")
-            .field("id")
-            .public()
-            .field("system_id")
-            .public()
-            .field("name")
-            .readable_by("@federated_agent_access")
-            .field("email")
-            .readable_by("@federated_agent_access")
-            .field("company_id")
-            .readable_by("@federated_agent_access")
-            .field("role")
-            .readable_by("@federated_agent_access")
-            .field("internal_notes")
-            .deny_all()  # NEVER share with federated agents
-            .field("crm_contact_ref")
-            .readable_by("@federated_agent_access")
-            .field("federated_agent_access")
-            .deny_all()
-            .build()
-        )
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    system_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    name: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    email: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    company_id: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    role: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    internal_notes: str = ProtectedField(
+        default=..., permissions={"read": None}
+    )  # NEVER share with federated agents
+    crm_contact_ref: Optional[str] = ProtectedField(
+        default=None, permissions={"read": ["@federated_agent_access"]}
+    )
+    federated_agent_access: List[str] = ProtectedField(
+        default=[], permissions={"read": None}
+    )
 
 
-@dataclass
-class PartnerInventory(DataclassModel):
+class PartnerInventory(DeclarativeGeacModel):
     """Inventory in partner system - shared via federation."""
 
-    id: str
-    system_id: str
-    product_name: str
-    sku: str
-    quantity: int
-    warehouse_location: str
-    cost_price: float  # Partner's cost - never share
-    list_price: float
-    federated_agent_access: List[str] = field(default_factory=list)
+    class Config:
+        table = False
 
-    @classmethod
-    def get_schema(cls) -> ModelSchema:
-        return (
-            build_schema("PartnerInventory")
-            .field("id")
-            .public()
-            .field("system_id")
-            .public()
-            .field("product_name")
-            .readable_by("@federated_agent_access")
-            .field("sku")
-            .readable_by("@federated_agent_access")
-            .field("quantity")
-            .readable_by("@federated_agent_access")
-            .field("warehouse_location")
-            .deny_all()  # Operational secret
-            .field("cost_price")
-            .deny_all()  # Financial secret
-            .field("list_price")
-            .readable_by("@federated_agent_access")
-            .field("federated_agent_access")
-            .deny_all()
-            .build()
-        )
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    system_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    product_name: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    sku: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    quantity: int = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    warehouse_location: str = ProtectedField(
+        default=..., permissions={"read": None}
+    )  # Operational secret
+    cost_price: float = ProtectedField(
+        default=..., permissions={"read": None}
+    )  # Financial secret
+    list_price: float = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    federated_agent_access: List[str] = ProtectedField(
+        default=[], permissions={"read": None}
+    )
 
 
-@dataclass
-class Shipment(DataclassModel):
+class Shipment(DeclarativeGeacModel):
     """Shipment in partner system - linked to CRM deals."""
 
-    id: str
-    system_id: str
-    tracking_number: str
-    status: str
-    destination: str
-    carrier_account: str  # Partner's carrier account - secret
-    items: List[str] = field(default_factory=list)  # inventory IDs
-    crm_deal_ref: Optional[str] = None
-    federated_agent_access: List[str] = field(default_factory=list)
+    class Config:
+        table = False
 
-    @classmethod
-    def get_schema(cls) -> ModelSchema:
-        return (
-            build_schema("Shipment")
-            .field("id")
-            .public()
-            .field("system_id")
-            .public()
-            .field("tracking_number")
-            .readable_by("@federated_agent_access")
-            .field("status")
-            .readable_by("@federated_agent_access")
-            .field("destination")
-            .readable_by("@federated_agent_access")
-            .field("items")
-            .readable_by("@federated_agent_access")
-            .field("crm_deal_ref")
-            .readable_by("@federated_agent_access")
-            .field("carrier_account")
-            .deny_all()  # Operational secret
-            .field("federated_agent_access")
-            .deny_all()
-            .build()
-        )
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    system_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    tracking_number: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    status: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    destination: str = ProtectedField(
+        default=..., permissions={"read": ["@federated_agent_access"]}
+    )
+    carrier_account: str = ProtectedField(
+        default=..., permissions={"read": None}
+    )  # Operational secret
+    items: List[str] = ProtectedField(
+        default=[], permissions={"read": ["@federated_agent_access"]}
+    )
+    crm_deal_ref: Optional[str] = ProtectedField(
+        default=None, permissions={"read": ["@federated_agent_access"]}
+    )
+    federated_agent_access: List[str] = ProtectedField(
+        default=[], permissions={"read": None}
+    )
 
 
 # =============================================================================
@@ -525,7 +463,7 @@ class FederatedTraversalResult:
 
 
 def federated_traverse(
-    start_obj: DataclassModel,
+    start_obj: DeclarativeGeacModel,
     principal: FederatedPrincipal,
     registry: FederatedGraphRegistry,
     max_hops: int = 5,
