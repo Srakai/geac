@@ -1,6 +1,6 @@
 # GEAC: Graph-Embedded Access Control
 
-Production-grade, field-level access control for recursive object graphs.
+~~Production-grade~~, field-level access control for recursive object graphs.
 Permissions are embedded in models, not external policies.
 
 ## Install
@@ -12,17 +12,45 @@ uv pip install geac[sqlmodel,pydantic,sqlalchemy,pynamodb] # multiple adapters
 
 ## Usage
 
-See [examples/medical_records.py](examples/medical_records.py) for full usage patterns.
+See [examples/geac_agent_path_dependent_demo.py](examples/geac_agent_path_dependent_demo.py) for full usage patterns.
 
 ```python
-# 1. Define Rules
-schema = build_schema("User").field("ssn").readable_by("@owner_id").build()
+from geac.contrib.sqlmodel import DeclarativeGeacModel, ProtectedField
+from geac.serialize import Serializer
+from geac.core import AccessContext, AccessAction
+from typing import List, Optional
 
-# 2. Serialize (Alice sees ssn, Bob does not)
-data = DumpQuery(user_node).with_principal("alice").execute()
+class Incident(DeclarativeGeacModel):
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    reporter_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    description: str = ProtectedField(default=..., permissions={"read": ["@reporter_id", "@assigned_id"]})
+    assigned_id: str = ProtectedField(default=..., permissions={"read": "*"})
+
+class Event(DeclarativeGeacModel):
+    id: str = ProtectedField(default=..., permissions={"read": "*"})
+    owner_id: str = ProtectedField(default=..., permissions={"read": "*"})
+    title: str = ProtectedField(default=..., permissions={"read": "*"})
+    metadata: List[str] = ProtectedField(default=[], permissions={"read": ["@owner_id", "@incident.assigned_id"]})
+    incident: Optional[Incident] = ProtectedField(
+        default=None,
+        permissions={"read": ["@owner_id", "@incident.reporter_id"]},
+    )
+
+# Create an event with an incident
+event = Event(
+    id="event1",
+    owner_id="user1",
+    title="System Outage",
+    metadata=["kernel", "is", "panik"],
+    incident=Incident(
+        id="incident1",
+        reporter_id="user2",
+        description="The system is down.",
+        assigned_id="user3",
+    ),
+)
+# Simulate an agent trying to read the event
+context = AccessContext(principal="user3", action=AccessAction.READ)
+serialized_event = Serializer().dump(event.to_graph_node(), context)
+print(serialized_event)
 ```
-
-## Testing
-
-Run the test suite:
-`python3 -m pytest test/test_geac.py`
