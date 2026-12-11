@@ -13,6 +13,7 @@ from ..core import (
     AccessAction,
     PermissionRule,
     FieldPolicy,
+    RolePredicate,
 )
 from ..serialize import GraphNode, DataclassGraphNode
 
@@ -76,6 +77,18 @@ class SchemaBuilder:
         self._save_current_field()
         self._current_field = name
         self._current_rules = {}
+        return self
+
+    def role(self, name: str, qualifies: RolePredicate) -> "SchemaBuilder":
+        """Declare a model-local role rule evaluated on each visit."""
+        self.schema.add_role_rule(name, qualifies)
+        return self
+
+    def map_roles(self, source: str, *destinations: str) -> "SchemaBuilder":
+        """Map a source role to destination roles on the current relationship."""
+        if self._current_field is None:
+            raise ValueError("map_roles requires a relationship field")
+        self.schema.add_role_mapping(self._current_field, source, *destinations)
         return self
 
     def readonly(self) -> "SchemaBuilder":

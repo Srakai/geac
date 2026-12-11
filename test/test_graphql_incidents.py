@@ -52,7 +52,7 @@ def test_same_document_has_different_visibility_by_path_and_root_order(db, task,
 
 
 def test_repeated_roots_and_edges_get_independent_visits(db, monkeypatch):
-    db.execute("INSERT INTO evidence VALUES ('evidence-3', 'incident-1', 'doc-1')")
+    db.execute("INSERT INTO evidence VALUES ('evidence-3', 'incident-1', 'doc-1', NULL)")
     original = demo.OperationReads.incident
     branches = []
 
@@ -99,7 +99,7 @@ def test_agent_id_is_not_an_authentication_credential(db):
 
 
 def test_no_mapping_leaves_evidence_without_document_access(db, monkeypatch):
-    monkeypatch.setattr(demo.Incident, "evidence_roles", {})
+    monkeypatch.delitem(demo.Incident.policy._role_mappings, "evidence")
 
     def denied_loader(*args):
         pytest.fail("the denied document edge must not invoke its loader")
@@ -121,3 +121,26 @@ def test_exposed_fields_need_explicit_policies_and_resolvers(db, monkeypatch):
     """) == {"incident": {"evidence": [{"document": {
         "id": "doc-1", "details": None, "principal": None,
     }}]}}
+
+
+def test_combined_roles_stay_on_each_graphql_branch(db):
+    db.execute("INSERT INTO evidence VALUES ('evidence-3', 'incident-1', 'doc-1', NULL)")
+    fields = "{ id summary details audit }"
+    full = f"document {fields}"
+    limited = f"preview {fields}"
+    direct = f'direct: document(id: "doc-1") {fields}'
+    incident = 'incident(id: "incident-1") { evidence { id custodian_id %s %s } }'
+    hidden = {**DIRECT, "audit": None}
+    summary = {**hidden, "summary": "Outage report"}
+    details = {**summary, "details": "Internal recovery notes"}
+    expected = {
+        "direct": hidden,
+        "incident": {"evidence": [
+            {"id": "evidence-1", "custodian_id": "agent-1",
+             "document": {**details, "audit": "Audit notes"}, "preview": summary},
+            {"id": "evidence-3", "custodian_id": None,
+             "document": details, "preview": summary},
+        ]},
+    }
+    assert run(db, "{ " + (incident % (full, limited)) + " " + direct + " }") == expected
+    assert run(db, "{ " + direct + " " + (incident % (limited, full)) + " }") == expected

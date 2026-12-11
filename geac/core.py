@@ -6,9 +6,12 @@ No external policy engine. Permissions are embedded in the object structure.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple, Union
 from enum import Enum
 from abc import ABC, abstractmethod
+
+if TYPE_CHECKING:
+    from .serialize import GraphNode
 
 
 class AccessAction(str, Enum):
@@ -17,6 +20,18 @@ class AccessAction(str, Enum):
     READ = "read"
     WRITE = "write"
     DELETE = "delete"
+
+
+@dataclass(frozen=True)
+class RoleContext:
+    """Authenticated inputs for local role rules; task facts come from the server."""
+
+    principal: str
+    action: AccessAction
+    task: object | None = None
+
+
+RolePredicate = Callable[["GraphNode", RoleContext], bool]
 
 
 @dataclass
@@ -180,6 +195,33 @@ class ModelSchema:
     def __init__(self, model_name: str):
         self.model_name = model_name
         self.policies: Dict[str, FieldPolicy] = {}
+        self._role_rules: Dict[str, Tuple[RolePredicate, ...]] = {}
+        self._role_mappings: Dict[str, Dict[str, FrozenSet[str]]] = {}
+
+    def add_role_rule(self, name: str, qualifies: RolePredicate) -> "ModelSchema":
+        """Grant a local role when this predicate or another rule for it matches."""
+        self._role_rules[name] = (*self._role_rules.get(name, ()), qualifies)
+        return self
+
+    def add_role_mapping(
+        self, field_name: str, source: str, *destinations: str
+    ) -> "ModelSchema":
+        """Add destinations for a source role on a specific relationship."""
+        mapping = self._role_mappings.setdefault(field_name, {})
+        mapping[source] = mapping.get(source, frozenset()).union(destinations)
+        return self
+
+    def local_roles(self, node: "GraphNode", context: RoleContext) -> FrozenSet[str]:
+        """Evaluate local rules for this object visit, independent of incoming roles."""
+        return frozenset(
+            name for name, rules in self._role_rules.items()
+            for qualifies in rules if qualifies(node, context)
+        )
+
+    def mapped_roles(self, field_name: str, roles: FrozenSet[str]) -> FrozenSet[str]:
+        """Compute role transitions for an already-authorized relationship."""
+        mapping = self._role_mappings.get(field_name, {})
+        return frozenset(destination for role in roles for destination in mapping.get(role, ()))
 
     def add_policy(self, policy: FieldPolicy) -> "ModelSchema":
         """Register a field policy."""
