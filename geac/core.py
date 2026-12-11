@@ -6,7 +6,7 @@ No external policy engine. Permissions are embedded in the object structure.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple, Union
 from enum import Enum
 from abc import ABC, abstractmethod
 
@@ -49,14 +49,17 @@ class PermissionRule:
     Single permission rule.
 
     If allow_principals is None → public (no check needed)
-    If allow_principals is empty list → deny (no one allowed)
+    If allow_principals is empty list → no principal matches directly
     If allow_principals is non-empty → check membership
+    FieldPolicy can also match roles as an alternative to the principal
+    allowlist. For a role-only rule, use an empty list and list allowed roles.
     """
 
     action: AccessAction
     allow_principals: Optional[List[str]] = (
         None  # None=public, []=deny, [...]=whitelist
     )
+    allow_roles: Tuple[str, ...] = ()
 
     def check(self, context: AccessContext) -> bool:
         """Evaluate if principal satisfies this rule."""
@@ -125,14 +128,19 @@ class FieldPolicy:
         return self
 
     def check(
-        self, context: AccessContext, resolver: Optional[PermissionResolver] = None
+        self,
+        context: AccessContext,
+        resolver: Optional[PermissionResolver] = None,
+        *,
+        roles: FrozenSet[str] = frozenset(),
     ) -> bool:
         """
         Check if context principal can perform action on this field.
 
         If no rule exists for the action → allow (fail-open)
         If rule has no allow_principals (None) → allow (public)
-        If rule has empty list → deny
+        If an active role matches → allow
+        If rule has empty list and no matching role → deny
         If rule has principals → check membership, optionally resolving refs
         """
         rule = self.rules.get(context.action)
@@ -142,10 +150,12 @@ class FieldPolicy:
         if rule.allow_principals is None:
             return True  # Public
 
-        if not rule.allow_principals:
-            return False  # Explicit deny
+        if not roles.isdisjoint(rule.allow_roles):
+            return True
 
-        # Check static principals
+        if not rule.allow_principals:
+            return False
+
         if context.principal in rule.allow_principals:
             return True
 

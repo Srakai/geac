@@ -56,3 +56,29 @@ context = AccessContext(principal="user3", action=AccessAction.READ)
 serialized_event = Serializer().dump(event.to_graph_node(), context)
 print(serialized_event)
 ```
+
+## Task-scoped GraphQL on PostgreSQL
+
+The [incident example](examples/graphql_incidents.py) runs the same GraphQL operation as
+two authenticated demo agents. Set `GEAC_POSTGRES_DSN` to a PostgreSQL connection string
+with permission to create temporary tables, then run from the repository root:
+
+```bash
+export GEAC_POSTGRES_DSN='postgresql://localhost/geac'
+uv run --extra graphql python -m examples.graphql_incidents
+uv run --extra test --extra graphql python -m pytest
+```
+
+The demo seeds records and grants in temporary tables on the same connection. It prints
+the following visibility for document `doc-1`:
+
+| Agent | Through `incident → evidence → document` | Direct `document` lookup |
+| --- | --- | --- |
+| Investigator | ID, summary, details | ID; summary and details are `null` |
+| Reporter | ID and summary; details are `null` | ID; summary and details are `null` |
+
+The Python `execute()` entry point checks the demo credential and selected task grant
+for each operation. Each root gets its own GEAC `Branch`; an authorized relationship
+can derive roles for that child only. The GraphQL reads require explicit GEAC policies
+and return `null` on denial. The example uses fixture credentials and runs without an
+HTTP server. The PostgreSQL tests skip when the DSN is unset.

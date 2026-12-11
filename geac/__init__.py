@@ -27,6 +27,8 @@ from .serialize import (
     DumpQuery,
 )
 
+from .scoped import Branch
+
 from .introspect import (
     AccessLevel,
     FieldAccessAnalysis,
@@ -55,6 +57,7 @@ __all__ = [
     "ModelSchema",
     "TraversalConfig",
     "Traverser",
+    "Branch",
     # Serialize
     "GraphNode",
     "DataclassGraphNode",

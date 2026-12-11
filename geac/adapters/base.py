@@ -121,6 +121,16 @@ class SchemaBuilder:
         """Explicitly allow read by principals."""
         return self.for_principals(*principals)
 
+    def readable_by_roles(self, *roles: str) -> "SchemaBuilder":
+        """Allow read by a matching branch role, in addition to any principals."""
+        if self._current_field:
+            rule = self._current_rules.get(AccessAction.READ)
+            principals = rule.allow_principals if rule is not None else []
+            self._current_rules[AccessAction.READ] = PermissionRule(
+                AccessAction.READ, principals, allow_roles=roles
+            )
+        return self
+
     def writable_by(self, *principals: str) -> "SchemaBuilder":
         """Allow write access for specified principals."""
         if self._current_field:
