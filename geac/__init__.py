@@ -8,6 +8,7 @@ Permissions are embedded in models, not external policies.
 from .core import (
     AccessAction,
     AccessContext,
+    RoleContext,
     PermissionRule,
     PermissionResolver,
     DirectPermissionResolver,
@@ -26,6 +27,8 @@ from .serialize import (
     Mutator,
     DumpQuery,
 )
+
+from .scoped import Branch
 
 from .introspect import (
     AccessLevel,
@@ -48,6 +51,7 @@ __all__ = [
     # Core
     "AccessAction",
     "AccessContext",
+    "RoleContext",
     "PermissionRule",
     "PermissionResolver",
     "DirectPermissionResolver",
@@ -55,6 +59,7 @@ __all__ = [
     "ModelSchema",
     "TraversalConfig",
     "Traverser",
+    "Branch",
     # Serialize
     "GraphNode",
     "DataclassGraphNode",
