@@ -198,12 +198,12 @@ class ModelSchema:
         self._role_rules: Dict[str, Tuple[RolePredicate, ...]] = {}
         self._role_mappings: Dict[str, Dict[str, FrozenSet[str]]] = {}
 
-    def add_role_rule(self, name: str, qualifies: RolePredicate) -> "ModelSchema":
+    def _add_role_rule(self, name: str, qualifies: RolePredicate) -> "ModelSchema":
         """Grant a local role when this predicate or another rule for it matches."""
         self._role_rules[name] = (*self._role_rules.get(name, ()), qualifies)
         return self
 
-    def add_role_mapping(
+    def _add_role_mapping(
         self, field_name: str, source: str, *destinations: str
     ) -> "ModelSchema":
         """Add destinations for a source role on a specific relationship."""

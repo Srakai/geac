@@ -339,6 +339,7 @@ dev = [
 graphql = [
     { name = "graphql-core" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "sqlmodel" },
 ]
 pydantic = [
     { name = "pydantic" },
@@ -382,6 +383,7 @@ requires-dist = [
     { name = "sqlalchemy", marker = "extra == 'sqlalchemy'", specifier = ">=2.0" },
     { name = "sqlalchemy", marker = "extra == 'test'", specifier = ">=2.0" },
     { name = "sqlmodel", marker = "extra == 'all'", specifier = ">=0.0.14" },
+    { name = "sqlmodel", marker = "extra == 'graphql'", specifier = ">=0.0.14" },
     { name = "sqlmodel", marker = "extra == 'sqlmodel'", specifier = ">=0.0.14" },
     { name = "sqlmodel", marker = "extra == 'test'", specifier = ">=0.0.14" },
 ]

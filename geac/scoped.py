@@ -67,16 +67,9 @@ class Branch:
         """Authorize an edge before loading children; bind roles to each visit."""
         if self.action != AccessAction.READ or self.remaining_depth <= 0:
             return None
-        rule = self._allowed_rule(field_name)
-        if rule is None:
+        if not self.allows(field_name):
             return None
-        # A public edge conveys no incoming roles. The child still evaluates
-        # its own rules against the authenticated task context.
-        incoming = (
-            self.node.get_schema().mapped_roles(field_name, self.roles)
-            if rule.allow_principals is not None
-            else frozenset()
-        )
+        incoming = self.node.get_schema().mapped_roles(field_name, self.roles)
         return tuple(
             Branch(
                 child, self.principal, self.action, roles=incoming, task=self.task,

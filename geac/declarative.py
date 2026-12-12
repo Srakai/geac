@@ -6,9 +6,16 @@ This module provides the core mixins and logic to extract permissions
 from class attributes, independent of the underlying ORM/driver.
 """
 
-from typing import Any, Dict, Optional, Type, Iterable, Tuple, List
-from .core import AccessAction, ModelSchema
-from .adapters import build_schema, SchemaBuilder
+from collections.abc import Mapping, Sequence
+from typing import Any, Dict, Optional, Type, Iterable, Tuple
+from .core import (
+    AccessAction,
+    AccessContext,
+    FieldPolicy,
+    ModelSchema,
+    PermissionRule,
+    RolePredicate,
+)
 
 
 class GeacProtectedMixin:
@@ -46,94 +53,68 @@ def create_protected_class(
     return type(name, (mixin, base_cls), {})
 
 
-def process_permission_dict(
-    builder: SchemaBuilder,
-    permissions: Dict[str, Any],
-    known_fields: Optional[Iterable[str]] = None,
-):
-    """
-    Apply a permissions dictionary to the current field in a SchemaBuilder.
-
-    Args:
-        builder: The SchemaBuilder with a field already selected.
-        permissions: Dictionary mapping actions ('read', 'write', 'delete') to allow lists.
-        known_fields: Optional list of known field names to auto-detect references (add '@').
-    """
-
-    def process_allow(action: AccessAction, allow: Any):
-        if allow is None:
-            # Public
-            builder.public(action)
+def _compile_permissions(
+    name: str, permissions: Mapping[str, Any], known_fields: set[str]
+) -> FieldPolicy:
+    policy = FieldPolicy(name)
+    for action in AccessAction:
+        if action not in permissions:
+            continue
+        allow = permissions[action]
+        # Preserve the existing declarative public READ/WRITE semantics.
+        if allow is None and action in (AccessAction.READ, AccessAction.WRITE):
+            policy.add_rule(PermissionRule(action))
         elif isinstance(allow, list):
-            if not allow:
-                # Empty list = Deny
-                if action == AccessAction.READ:
-                    builder.readable_by()
-                elif action == AccessAction.WRITE:
-                    builder.writable_by()
-                elif action == AccessAction.DELETE:
-                    builder.deletable_by()
-            else:
-                # List of principals/references
-                processed_allow = []
-                for p in allow:
-                    # Auto-detect references if they match known fields and don't start with @
-                    if (
-                        isinstance(p, str)
-                        and not p.startswith("@")
-                        and known_fields
-                        and p in known_fields
-                    ):
-                        processed_allow.append(f"@{p}")
-                    else:
-                        processed_allow.append(p)
+            principals = []
+            roles = []
+            for entry in allow:
+                if isinstance(entry, str) and entry.startswith("role:"):
+                    roles.append(entry.removeprefix("role:"))
+                elif isinstance(entry, str) and not entry.startswith("@") and entry in known_fields:
+                    principals.append(f"@{entry}")
+                else:
+                    principals.append(entry)
+            policy.add_rule(PermissionRule(action, principals, allow_roles=tuple(roles)))
+    return policy
 
-                if action == AccessAction.READ:
-                    builder.readable_by(*processed_allow)
-                elif action == AccessAction.WRITE:
-                    builder.writable_by(*processed_allow)
-                elif action == AccessAction.DELETE:
-                    builder.deletable_by(*processed_allow)
 
-    if "read" in permissions:
-        process_allow(AccessAction.READ, permissions["read"])
-    if "write" in permissions:
-        process_allow(AccessAction.WRITE, permissions["write"])
-    if "delete" in permissions:
-        process_allow(AccessAction.DELETE, permissions["delete"])
+def _reference_rule(reference: str) -> RolePredicate:
+    def qualifies(node, context):
+        resolver = node.get_permission_resolver()
+        access = AccessContext(context.principal, context.action)
+        return resolver is not None and context.principal in resolver.resolve(access, reference)
+
+    return qualifies
 
 
 def build_schema_from_declarative_model(
-    model_name: str, attributes: Iterable[Tuple[str, Any]]
+    model_name: str,
+    attributes: Iterable[Tuple[str, Any]],
+    *,
+    roles: Mapping[str, str | RolePredicate] | None = None,
 ) -> ModelSchema:
-    """
-    Build a ModelSchema by inspecting attributes for GeacProtectedMixin.
-
-    Args:
-        model_name: Name of the model.
-        attributes: Iterable of (name, attribute_instance) pairs.
-    """
-    builder = build_schema(model_name)
-
-    # First pass: collect all field names to help with reference resolution
-    # We only care about fields that are relevant to the model.
-    # If attributes comes from __dict__, it might contain methods etc.
-    # We assume the caller filters 'attributes' to only be relevant fields,
-    # OR we filter here by checking if it looks like a field (e.g. has _geac_permissions).
-
-    # Let's materialize the list so we can iterate twice
+    """Compile declarative field metadata and adapter-bound local role rules."""
+    schema = ModelSchema(model_name)
     attr_list = list(attributes)
-
-    # Filter to only GEAC protected fields for the "known fields" list?
-    # Or should we include all fields?
-    # Usually references are to other fields in the same model.
-    known_fields = [name for name, _ in attr_list]
-
+    known_fields = {name for name, _ in attr_list}
     for name, attr in attr_list:
-        # Check if it has permissions
-        perms = getattr(attr, "_geac_permissions", None)
-        if perms is not None:
-            builder.field(name)
-            process_permission_dict(builder, perms, known_fields)
+        policy = _compile_permissions(name, getattr(attr, "_geac_permissions", {}), known_fields)
+        if policy.rules:
+            schema.add_policy(policy)
+        for source, destinations in getattr(attr, "_geac_grant_on_read", {}).items():
+            if isinstance(destinations, str):
+                destinations = (destinations,)
+            if not isinstance(destinations, Sequence) or not all(
+                isinstance(role, str) and role for role in destinations
+            ):
+                raise ValueError(f"Invalid grant_on_read destinations for {model_name}.{name}")
+            schema._add_role_mapping(name, source, *destinations)
 
-    return builder.build()
+    for name, rule in (roles or {}).items():
+        if isinstance(rule, str) and rule.startswith("@") and len(rule) > 1:
+            schema._add_role_rule(name, _reference_rule(rule[1:]))
+        elif callable(rule):
+            schema._add_role_rule(name, rule)
+        else:
+            raise ValueError(f"Invalid local role rule for {model_name}.{name}")
+    return schema

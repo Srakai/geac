@@ -4,14 +4,13 @@ GEAC SQLModel Declarative Adapter
 Allows defining permissions inline with SQLModel Fields.
 """
 
-from typing import Any, Dict, Optional
-from geac import ModelSchema
+from typing import Any, Callable, ClassVar, Dict, Mapping, Optional, Sequence
+from geac import ModelSchema, RoleContext
 from geac.adapters.sqlmodel import SQLModelGraphNode
 from geac.declarative import build_schema_from_declarative_model
 
 try:
     from sqlmodel import SQLModel, Field
-    from sqlmodel.main import FieldInfo
 except ImportError:
 
     class SQLModel:
@@ -20,28 +19,35 @@ except ImportError:
     def Field(*args, **kwargs):
         pass
 
-    class FieldInfo:
-        pass
-
 
 def ProtectedField(
-    *args, permissions: Optional[Dict[str, Any]] = None, **kwargs
+    *args,
+    permissions: Optional[Dict[str, Any]] = None,
+    grant_on_read: Mapping[str, str | Sequence[str]] | None = None,
+    **kwargs,
 ) -> Any:
     """
-    Wrapper around SQLModel.Field that attaches GEAC permissions.
+    Attach permissions and optional relationship role mappings to a SQLModel field.
     """
     field_info = Field(*args, **kwargs)
     # Attach permissions to the FieldInfo object
     # We can't use the mixin here easily because FieldInfo is created by pydantic/sqlmodel
     # But we can just monkey-patch the instance.
     setattr(field_info, "_geac_permissions", permissions or {})
+    setattr(field_info, "_geac_grant_on_read", dict(grant_on_read or {}))
     return field_info
 
 
+def _bind_model_predicate(predicate):
+    return lambda node, context: predicate(node.instance, context)
+
+
 class DeclarativeGeacModel(SQLModel):
-    """
-    Base class for SQLModel models with declarative GEAC permissions.
-    """
+    """Base class for SQLModel models with declarative GEAC permissions."""
+
+    __geac_roles__: ClassVar[
+        Mapping[str, str | Callable[[Any, RoleContext], bool]]
+    ] = {}
 
     @classmethod
     def get_geac_schema(cls) -> ModelSchema:
@@ -62,7 +68,11 @@ class DeclarativeGeacModel(SQLModel):
             if hasattr(field_info, "_geac_permissions"):
                 attributes.append((name, field_info))
 
-        return build_schema_from_declarative_model(cls.__name__, attributes)
+        roles = {
+            name: _bind_model_predicate(rule) if callable(rule) else rule
+            for name, rule in cls.__geac_roles__.items()
+        }
+        return build_schema_from_declarative_model(cls.__name__, attributes, roles=roles)
 
     def to_graph_node(self) -> SQLModelGraphNode:
         return SQLModelGraphNode(self, self.get_geac_schema())
