@@ -7,8 +7,8 @@ from dataclasses import dataclass
 import psycopg
 from graphql import ExecutionResult, GraphQLError, build_schema, graphql_sync
 
-from geac import AccessAction, Branch, DataclassGraphNode, GraphNode
-from geac import build_schema as policy_schema
+from geac import AccessAction, Branch, GraphNode
+from geac.contrib.sqlmodel import DeclarativeGeacModel, ProtectedField
 
 
 @dataclass(frozen=True)
@@ -18,88 +18,82 @@ class IncidentGrant:
 
 
 def incident_grant(role, *, assignee_field=None):
-    def qualifies(node, context):
+    def qualifies(incident, context):
         grant = context.task
         return (
             isinstance(grant, IncidentGrant)
             and context.action == AccessAction.READ
-            and grant.incident_id == node.get_id()
+            and grant.incident_id == incident.id
             and grant.role == role
-            and (assignee_field is None or context.principal == node.get_field_value(assignee_field))
+            and (assignee_field is None or context.principal == getattr(incident, assignee_field))
         )
     return qualifies
 
 
-def is_custodian(node, context):
+def is_custodian(evidence, context):
     grant = context.task
     return (isinstance(grant, IncidentGrant) and context.action == AccessAction.READ
-            and grant.incident_id == node.get_field_value("incident_id")
-            and context.principal == node.get_field_value("custodian_id"))
+            and grant.incident_id == evidence.incident_id
+            and context.principal == evidence.custodian_id)
 
 
-@dataclass(frozen=True)
-class Incident:
-    id: str
-    reviewer_id: str | None
-
-    policy = (
-        policy_schema("Incident")
-        .role("investigator", incident_grant("investigator"))
-        .role("reporter", incident_grant("reporter"))
-        .role("reviewer", incident_grant("investigator", assignee_field="reviewer_id"))
-        .field("_root").readable_by_roles("investigator", "reporter")
-        .field("id").public(AccessAction.READ)
-        .field("evidence").readable_by_roles("investigator", "reporter")
-        .map_roles("investigator", "inspect_evidence", "label_evidence")
-        .map_roles("reviewer", "label_evidence")
-        .map_roles("reporter", "summarize_evidence")
-        .build()
+class Document(DeclarativeGeacModel):
+    id: str = ProtectedField(permissions={"read": None})
+    root_access: bool = ProtectedField(default=False, permissions={"read": None})
+    summary: str = ProtectedField(
+        permissions={"read": ["role:inspect_document", "role:summarize_document"]},
     )
+    details: str = ProtectedField(permissions={"read": ["role:inspect_document"]})
+    audit: str = ProtectedField(permissions={"read": ["role:audit_document"]})
 
 
-@dataclass(frozen=True)
-class Evidence:
-    id: str
+class Evidence(DeclarativeGeacModel):
+    __geac_roles__ = {"custodian": is_custodian}
+
+    id: str = ProtectedField(permissions={"read": ["role:label_evidence"]})
     incident_id: str
     document_id: str
-    custodian_id: str | None
-
-    policy = (
-        policy_schema("Evidence")
-        .role("custodian", is_custodian)
-        .field("id").readable_by_roles("label_evidence")
-        .field("custodian_id").readable_by_roles("custodian")
-        .field("document").readable_by_roles("inspect_evidence", "summarize_evidence")
-        .map_roles("inspect_evidence", "inspect_document")
-        .map_roles("summarize_evidence", "summarize_document")
-        .map_roles("custodian", "audit_document")
-        .field("preview").readable_by_roles("inspect_evidence", "summarize_evidence")
-        .map_roles("inspect_evidence", "summarize_document")
-        .map_roles("summarize_evidence", "summarize_document")
-        .build()
+    custodian_id: str | None = ProtectedField(permissions={"read": ["role:custodian"]})
+    document: Document | None = ProtectedField(
+        default=None,
+        permissions={"read": ["role:inspect_evidence", "role:summarize_evidence"]},
+        grant_on_read={
+            "inspect_evidence": "inspect_document",
+            "summarize_evidence": "summarize_document",
+            "custodian": "audit_document",
+        },
+    )
+    preview: Document | None = ProtectedField(
+        default=None,
+        permissions={"read": ["role:inspect_evidence", "role:summarize_evidence"]},
+        grant_on_read={
+            "inspect_evidence": "summarize_document",
+            "summarize_evidence": "summarize_document",
+        },
     )
 
 
-@dataclass(frozen=True)
-class Document:
-    id: str
-    summary: str
-    details: str
-    audit: str
+class Incident(DeclarativeGeacModel):
+    __geac_roles__ = {
+        "investigator": incident_grant("investigator"),
+        "reporter": incident_grant("reporter"),
+        "reviewer": incident_grant("investigator", assignee_field="reviewer_id"),
+    }
 
-    policy = (
-        policy_schema("Document")
-        .field("_root").public(AccessAction.READ)
-        .field("id").public(AccessAction.READ)
-        .field("summary").readable_by_roles("inspect_document", "summarize_document")
-        .field("details").readable_by_roles("inspect_document")
-        .field("audit").readable_by_roles("audit_document")
-        .build()
+    id: str = ProtectedField(permissions={"read": None})
+    reviewer_id: str | None
+    root_access: bool = ProtectedField(
+        default=False, permissions={"read": ["role:investigator", "role:reporter"]},
     )
-
-
-def as_node(record: Incident | Evidence | Document) -> DataclassGraphNode:
-    return DataclassGraphNode(record, record.policy)
+    evidence: list[Evidence] = ProtectedField(
+        default_factory=list,
+        permissions={"read": ["role:investigator", "role:reporter"]},
+        grant_on_read={
+            "investigator": ["inspect_evidence", "label_evidence"],
+            "reviewer": "label_evidence",
+            "reporter": "summarize_evidence",
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -114,16 +108,19 @@ class OperationReads:
         if self.grant is None or self.grant.incident_id != id:
             return None
         row = self.db.execute("SELECT id, reviewer_id FROM incidents WHERE id = %s", (id,)).fetchone()
-        return self._root(as_node(Incident(*row)), task=self.grant) if row else None
+        if row is None:
+            return None
+        incident = Incident(id=row[0], reviewer_id=row[1])
+        return self._root(incident.to_graph_node(), task=self.grant)
 
     def document(self, id: str) -> Branch | None:
         node = next(self._load_document(id), None)
         return self._root(node) if node is not None else None
 
     def _root(self, node: GraphNode, *, task: IncidentGrant | None = None) -> Branch | None:
-        # _root is the policy for resolving the record from Query, not a scalar.
+        # root_access guards Query resolution and is not exposed as a scalar.
         branch = Branch(node, self.principal, task=task)
-        return branch if branch.allows("_root") else None
+        return branch if branch.allows("root_access") else None
 
     def field(self, branch: Branch, name: str):
         return branch.read(name)
@@ -147,13 +144,20 @@ class OperationReads:
             "WHERE incident_id = %s ORDER BY id",
             (incident_id,),
         )
-        return (as_node(Evidence(*row)) for row in rows)
+        return (
+            Evidence(id=id, incident_id=incident, document_id=document, custodian_id=custodian)
+            .to_graph_node()
+            for id, incident, document, custodian in rows
+        )
 
     def _load_document(self, document_id):
         rows = self.db.execute(
             "SELECT id, summary, details, audit FROM documents WHERE id = %s", (document_id,),
         )
-        return (as_node(Document(*row)) for row in rows)
+        return (
+            Document(id=id, summary=summary, details=details, audit=audit).to_graph_node()
+            for id, summary, details, audit in rows
+        )
 
 
 def _resolve_field(branch, info, **_args):

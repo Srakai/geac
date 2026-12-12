@@ -1,6 +1,7 @@
 import unittest
+import pytest
 from geac.declarative import GeacProtectedMixin, build_schema_from_declarative_model
-from geac import AccessContext, AccessAction
+from geac import AccessContext, AccessAction, Branch
 
 
 class MockField(GeacProtectedMixin):
@@ -49,6 +50,44 @@ class TestDeclarative(unittest.TestCase):
         schema = build_schema_from_declarative_model("TestModel", fields)
         policy = schema.get_policy("data")
         self.assertEqual(policy.rules[AccessAction.READ].allow_principals, ["@owner"])
+
+
+def test_sqlmodel_inline_citation_roles():
+    pytest.importorskip("sqlmodel")
+    from geac.contrib.sqlmodel import DeclarativeGeacModel, ProtectedField
+
+    class Citation(DeclarativeGeacModel):
+        title: str = ProtectedField(
+            default=...,
+            permissions={"read": ["role:title_reader"]},
+        )
+
+    class Clause(DeclarativeGeacModel):
+        __geac_roles__ = {"summary_reader": "@reader_ids"}
+
+        reader_ids: list[str] = ProtectedField(
+            default_factory=list,
+            permissions={"read": []},
+        )
+        citation: Citation = ProtectedField(
+            default=...,
+            permissions={"read": ["role:summary_reader"]},
+            grant_on_read={"summary_reader": "title_reader"},
+        )
+
+    clause = Clause(reader_ids=["alice"], citation=Citation(title="Source material"))
+    alice = Branch(clause.to_graph_node(), "alice")
+    assert alice.roles == {"summary_reader"}
+    assert alice.read("reader_ids") is None
+    (cited,) = alice.follow("citation", lambda: [clause.citation.to_graph_node()])
+    assert cited.roles == {"title_reader"}
+    assert cited.read("title") == "Source material"
+    assert Branch(cited.node, "alice").read("title") is None
+    assert Branch(cited.node, "role:title_reader").read("title") is None
+
+    for principal in ("bob", "role:summary_reader"):
+        denied = Branch(clause.to_graph_node(), principal)
+        assert denied.follow("citation", lambda: pytest.fail("loaded a denied citation")) is None
 
 
 if __name__ == "__main__":

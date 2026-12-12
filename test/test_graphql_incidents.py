@@ -4,6 +4,7 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 pytest.importorskip("graphql")
+pytest.importorskip("sqlmodel")
 
 from examples import graphql_incidents as demo
 from graphql import GraphQLField, GraphQLString
@@ -99,7 +100,7 @@ def test_agent_id_is_not_an_authentication_credential(db):
 
 
 def test_no_mapping_leaves_evidence_without_document_access(db, monkeypatch):
-    monkeypatch.delitem(demo.Incident.policy._role_mappings, "evidence")
+    monkeypatch.setattr(demo.Incident.model_fields["evidence"], "_geac_grant_on_read", {})
 
     def denied_loader(*args):
         pytest.fail("the denied document edge must not invoke its loader")
@@ -113,7 +114,7 @@ def test_no_mapping_leaves_evidence_without_document_access(db, monkeypatch):
 def test_exposed_fields_need_explicit_policies_and_resolvers(db, monkeypatch):
     fields = demo.SCHEMA.get_type("Document").fields
     # Even though the row contains details, exposing it without a READ rule denies it.
-    monkeypatch.delitem(demo.Document.policy.policies, "details")
+    monkeypatch.setattr(demo.Document.model_fields["details"], "_geac_permissions", {})
     # An unwired field must not expose internal attributes on the branch wrapper.
     monkeypatch.setitem(fields, "principal", GraphQLField(GraphQLString))
     assert run(db, """

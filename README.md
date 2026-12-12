@@ -59,33 +59,39 @@ print(serialized_event)
 
 ## Branch-scoped roles
 
-Declare local role rules and relationship mappings on a GEAC model schema:
+Declare role requirements and relationship mappings inline with SQLModel `ProtectedField`:
 
 ```python
-from geac import Branch, build_schema
+from geac import Branch
+from geac.contrib.sqlmodel import DeclarativeGeacModel, ProtectedField
 
-project_policy = (
-    build_schema("Project")
-    .role("owner", lambda node, ctx: ctx.principal == node.get_field_value("owner_id"))
-    .role("editor", lambda node, ctx: ctx.task == node.get_id())  # verified project ID
-    .field("files").readable_by_roles("owner", "editor")
-    .map_roles("owner", "read_file", "audit_file")
-    .map_roles("editor", "read_file")
-    .build()
-)
+class Citation(DeclarativeGeacModel):
+    title: str = ProtectedField(default=..., permissions={"read": ["role:title_reader"]})
 
-# project_node uses project_policy; load_files returns GraphNodes with their own policies.
-root = Branch(project_node, authenticated_id, task=verified_project_id, remaining_depth=5)
-children = root.follow("files", load_files)
-names = [child.read("name") for child in children] if children is not None else None
+class Clause(DeclarativeGeacModel):
+    __geac_roles__ = {"summary_reader": "@reader_ids"}
+
+    reader_ids: list[str] = ProtectedField(default_factory=list, permissions={"read": []})
+    citation: Citation = ProtectedField(
+        default=...,
+        permissions={"read": ["role:summary_reader"]},
+        grant_on_read={"summary_reader": "title_reader"},
+    )
+
+clause = Clause(reader_ids=["alice"], citation=Citation(title="Source material"))
+root = Branch(clause.to_graph_node(), principal="alice")
+children = root.follow("citation", lambda: [clause.citation.to_graph_node()])
+title = children[0].read("title") if children else None
 ```
 
-Each visit evaluates every local rule against the node and authenticated context
-(`principal`, `action`, and server-verified `task` facts). `follow()` checks the
-relationship before loading, unions the destination roles for every active source
-role, and evaluates each child's local rules independently. The child's schema
-uses the combined role set for its own fields and relationships. Public and
-unmapped relationships confer no incoming roles. A fresh root uses its own task
+`__geac_roles__` maps role names to attribute references or predicates called as
+`predicate(model, context)`. The context carries the authenticated `principal`,
+`action`, and any server-verified `task` passed to `Branch`. All matching rules apply.
+Each `grant_on_read` entry accepts one destination name or a sequence of names.
+`follow()` checks the relationship before loading, deduplicates destinations from
+every active source role, and evaluates each child's local rules independently.
+The child's schema uses the combined role set for its own fields and relationships.
+A relationship without a mapping confers no incoming roles. A fresh root uses its own task
 and local policy; it does not reuse any earlier visit's roles. `remaining_depth`
 limits how many relationship hops can be followed from the current visit.
 
